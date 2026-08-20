@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,6 +41,8 @@ enum HTTP_STATUS {
 };
 
 int main() {
+    signal(SIGPIPE, SIG_IGN);
+
     bool is_successful = true;
 
     // 从内核获取一个 TCP 套接字

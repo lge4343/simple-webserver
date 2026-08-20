@@ -1,0 +1,299 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+struct parse_result {
+    const char *path;
+    int status;
+    const char *status_text;
+};
+
+static bool write_all(const int fd, const char *buf, size_t count);
+static struct parse_result parse_path(char *buffer);
+static void send_error(const int accept_fd, const int status_code, const char *status_text);
+static void send_file(const int accept_fd, const char *path);
+static void handle_connection(const int accept_fd);
+static const char *get_content_type(const char *path);
+
+static constexpr int PORT = 8080;
+static constexpr int BUFFER_SIZE = 1024;
+static constexpr int FILE_PATH_LEN = 256;
+static constexpr int HEADER_SIZE = 128;
+
+enum HTTP_STATUS {
+    OK = 200,
+    BAD_REQUEST = 400,
+    FORBIDDEN = 403,
+    NOT_FOUND = 404,
+    PATH_TOO_LONG = 414,
+    INTERNAL_SERVER_ERROR = 500,
+    NOT_IMPLEMENT = 501,
+};
+
+int main() {
+    bool is_successful = true;
+
+    // 从内核获取一个 TCP 套接字
+    const int sockfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (sockfd < 0) {
+        perror("socket");
+        return EXIT_FAILURE;
+    }
+
+    // 防止旧连接进入冷却期
+    constexpr int yes = 1;
+    const int tmp = setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+    if (tmp < 0) {
+        perror("setsockopt");
+        is_successful = false;
+        goto clean_sockfd;
+    }
+
+    // 将套接字绑定在 8080 端口
+    struct sockaddr_in serv_addr;
+    serv_addr.sin_family = AF_INET;
+    serv_addr.sin_port = htons(PORT);
+    serv_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    const int bind_result = bind(sockfd, (struct sockaddr *)&serv_addr, sizeof(serv_addr));
+    if (bind_result < 0) {
+        perror("bind");
+        is_successful = false;
+        goto clean_sockfd;
+    }
+
+    // 监听套接字绑定的 8080 端口
+    const int listen_result = listen(sockfd, SOMAXCONN);
+    if (listen_result < 0) {
+        perror("listen");
+        is_successful = false;
+        goto clean_sockfd;
+    }
+
+    printf("Start listening...\n");
+
+    while (true) {
+        // 创建新连接
+        const int accept_fd = accept(sockfd, nullptr, nullptr);
+        if (accept_fd < 0) {
+            perror("accept");
+            is_successful = false;
+            goto clean_sockfd;
+        }
+
+        handle_connection(accept_fd);
+        close(accept_fd);
+    }
+
+clean_sockfd:
+    // 关闭套接字
+    if (close(sockfd) < 0) {
+        perror("close sockfd");
+    }
+
+    return is_successful ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+// 循环写入，确保写完
+bool write_all(const int fd, const char *buf, size_t count) {
+    while (count > 0) {
+        const ssize_t n = write(fd, buf, count);
+        if (n < 0) {
+            perror("write");
+            return false;
+        }
+        buf += n;            // 指针前移:跳过已写的部分
+        count -= (size_t)n;  // 还剩这么多没写
+    }
+    return true;
+}
+
+// 从 buffer 请求里解析路径
+struct parse_result parse_path(char *buffer) {
+    struct parse_result result = {nullptr, 200, nullptr};
+    char *position = nullptr;
+    const char *method = strtok_r(buffer, " ", &position);
+    if (method == nullptr) {
+        result.status = BAD_REQUEST;
+        result.status_text = "Bad request";
+        return result;
+    }
+
+    if (strcmp(method, "GET") != 0) {
+        result.status = NOT_IMPLEMENT;
+        result.status_text = "Not Implemented";
+        return result;
+    }
+
+    const char *get_path = strtok_r(NULL, " ", &position);
+
+    if (get_path == nullptr) {
+        fprintf(stderr, "Failed to parse file path\n");
+        result.status = BAD_REQUEST;
+        result.status_text = "Bad request";
+        return result;
+    }
+
+    if (strstr(get_path, "..") != nullptr) {
+        fprintf(stderr, "Forbidden visit!\n");
+        result.status = FORBIDDEN;
+        result.status_text = "Forbidden";
+        return result;
+    }
+
+    if (strcmp(get_path, "/") == 0) {
+        get_path = "/index.html";
+    }
+
+    result.path = get_path;
+    result.status_text = "OK";
+
+    return result;
+}
+
+void send_error(const int accept_fd, const int status_code, const char *status_text) {
+    char header[HEADER_SIZE];
+    const int header_len = snprintf(header,
+                                    sizeof(header),
+                                    "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: "
+                                    "0\r\nConnection: close\r\n\r\n",
+                                    status_code,
+                                    status_text);
+
+    if (header_len < 0 || (size_t)header_len >= sizeof header) {
+        fprintf(stderr, "Unexpected truncated header while sending error\n");
+        return;
+    }
+
+    if (!write_all(accept_fd, header, (size_t)header_len)) {
+        perror("write error");
+    }
+}
+
+void send_file(const int accept_fd, const char *path) {
+    int file_fd = open(path, O_RDONLY);
+    if (file_fd < 0) {
+        fprintf(stderr, "open %s: %s\n", path, strerror(errno));
+        send_error(accept_fd, NOT_FOUND, "Not Found");
+        return;
+    }
+
+    struct stat st;
+    if (fstat(file_fd, &st) < 0) {
+        perror("fstat");
+        close(file_fd);
+        send_error(accept_fd, INTERNAL_SERVER_ERROR, "Internal server error");
+        return;
+    }
+
+    if (!S_ISREG(st.st_mode)) {  // regular file?
+        fprintf(stderr, "Invalid file access\n");
+        close(file_fd);
+        send_error(accept_fd, FORBIDDEN, "Forbidden");
+        return;
+    }
+
+    char header[HEADER_SIZE];
+    const int header_len = snprintf(header,
+                                    sizeof(header),
+                                    "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: "
+                                    "%jd\r\nConnection: close\r\n\r\n",
+                                    get_content_type(path),
+                                    (intmax_t)st.st_size);
+
+    if (header_len < 0 || (size_t)header_len >= sizeof header) {
+        fprintf(stderr, "Unexpected truncated header while sending file\n");
+        close(file_fd);
+        return;
+    }
+
+    if (!write_all(accept_fd, header, (size_t)header_len)) {
+        perror("write header");
+        close(file_fd);
+        return;
+    }
+
+    char buffer[BUFFER_SIZE];
+    ssize_t read_len;
+    while ((read_len = read(file_fd, buffer, sizeof(buffer))) > 0) {
+        if (!write_all(accept_fd, buffer, (size_t)read_len)) {
+            close(file_fd);
+            return;
+        }
+    }
+
+    if (read_len < 0) {
+        perror("read file");
+    }
+
+    close(file_fd);
+}
+
+void handle_connection(const int accept_fd) {
+    char buffer[BUFFER_SIZE];
+    // 从连接中读取数据
+    const ssize_t read_result = read(accept_fd, buffer, sizeof(buffer) - 1);
+
+    // 从连接读取失败则关闭连接
+    if (read_result < 0) {
+        perror("read");
+        send_error(accept_fd, INTERNAL_SERVER_ERROR, "Internal server error");
+        return;
+    }
+
+    buffer[read_result] = '\0';
+
+    const struct parse_result parsed_path = parse_path(buffer);
+    if (parsed_path.path == nullptr) {
+        send_error(accept_fd, parsed_path.status, parsed_path.status_text);
+        return;
+    }
+
+    // 拼接文件路径并检测截断
+    char file_path[FILE_PATH_LEN];
+    const int path_len = snprintf(file_path, sizeof(file_path), "www%s", parsed_path.path);
+    if (path_len < 0 || (size_t)path_len >= sizeof(file_path)) {
+        fprintf(stderr, "Path too long!\n");
+        send_error(accept_fd, PATH_TOO_LONG, "Path too long");
+        return;
+    }
+
+    send_file(accept_fd, file_path);
+}
+
+const char *get_content_type(const char *path) {
+    const char *dot = strrchr(path, '.');
+    if (dot == nullptr) {
+        return "application/octet-stream";  // 没有后缀
+    }
+
+    if (strcmp(dot, ".html") == 0) {
+        return "text/html";
+    }
+
+    if (strcmp(dot, ".css") == 0) {
+        return "text/css";
+    }
+
+    if (strcmp(dot, ".js") == 0) {
+        return "text/javascript";
+    }
+
+    if (strcmp(dot, ".png") == 0) {
+        return "image/png";
+    }
+
+    if (strcmp(dot, ".jpg") == 0) {
+        return "image/jpeg";
+    }
+
+    return "application/octet-stream";  // 不认识的一律按二进制
+}

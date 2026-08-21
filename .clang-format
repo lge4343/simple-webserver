@@ -2,8 +2,8 @@
 # 目标版本：clang-format 15+（更高版本专属选项见文末注释区）
 # 用法：放在项目根目录；clang-format 会从每个源文件所在目录向上查找最近的一份
 ---
-Language: Cpp                # C 与 C++ 共用本节（clang-format 把 .c/.h 也归为 Cpp）
-BasedOnStyle: LLVM           # 基线：以下只写与基线不同、或需要显式钉死的项
+Language: Cpp # C 与 C++ 共用本节（clang-format 把 .c/.h 也归为 Cpp）
+BasedOnStyle: LLVM # 基线：以下只写与基线不同、或需要显式钉死的项
 Standard: Latest
 
 # ======== 基本排版 ========
@@ -11,71 +11,73 @@ IndentWidth: 4
 TabWidth: 4
 UseTab: Never
 ColumnLimit: 100
-ContinuationIndentWidth: 4           # 续行缩进与普通缩进一致
-MaxEmptyLinesToKeep: 1               # 最多保留一个连续空行
+ContinuationIndentWidth: 4 # 续行缩进与普通缩进一致
+MaxEmptyLinesToKeep: 1 # 最多保留一个连续空行
 KeepEmptyLinesAtTheStartOfBlocks: false
-SeparateDefinitionBlocks: Always     # 函数/结构体定义之间强制留空行
+SeparateDefinitionBlocks: Always # 函数/结构体定义之间强制留空行
 
 # ======== 大括号与控制流 ========
-BreakBeforeBraces: Attach            # K&R：大括号跟在行尾  if (x) {
+BreakBeforeBraces: Attach # K&R：大括号跟在行尾  if (x) {
 AllowShortFunctionsOnASingleLine: None
 AllowShortIfStatementsOnASingleLine: Never
 AllowShortLoopsOnASingleLine: false
-AllowShortBlocksOnASingleLine: Never
+AllowShortBlocksOnASingleLine: Empty
 AllowShortCaseLabelsOnASingleLine: false
 AllowShortEnumsOnASingleLine: false
-AllowShortLambdasOnASingleLine: Empty   # 仅空 lambda []{} 允许单行
-IndentCaseLabels: true               # case 相对 switch 缩进一级；想要 Linux 内核风格改 false
-IndentGotoLabels: false              # goto 标签顶格，一眼可见
+AllowShortLambdasOnASingleLine: Empty # 仅空 lambda []{} 允许单行
+IndentCaseLabels: true # case 相对 switch 缩进一级；想要 Linux 内核风格改 false
+IndentGotoLabels: false # goto 标签顶格，一眼可见
 
 # ======== 指针与推导 ========
-PointerAlignment: Right              # int *p —— C 语义习惯（* 属于声明符）
-DerivePointerAlignment: false        # 不从已有代码猜风格，强制统一
+PointerAlignment: Right # int *p —— C 语义习惯（* 属于声明符）
+DerivePointerAlignment: false # 不从已有代码猜风格，强制统一
 
 # ======== 换行与参数 ========
-AlignAfterOpenBracket: true         # 续行参数与开括号对齐
-BinPackParameters: false             # 形参放不下时，每个各占一行（diff 友好）
-BinPackArguments: false              # 实参同上
+AlignAfterOpenBracket: true # 续行参数与开括号对齐
+BinPackParameters: false # 形参放不下时，每个各占一行（diff 友好）
+BinPackArguments: false # 实参同上
 AllowAllParametersOfDeclarationOnNextLine: false
 AllowAllArgumentsOnNextLine: false
-BreakBeforeBinaryOperators: NonAssignment  # 长表达式断行时，运算符放行首
+BreakBeforeBinaryOperators: NonAssignment # 长表达式断行时，运算符放行首
 BreakBeforeTernaryOperators: true
-PenaltyReturnTypeOnItsOwnLine: 200   # 尽量避免返回类型单独占一行
+PenaltyReturnTypeOnItsOwnLine: 200 # 尽量避免返回类型单独占一行
 
 # ======== 对齐 ========
-AlignConsecutiveAssignments: None    # 不做表格式对齐：改一行牵动一片，diff 噪音大
+AlignConsecutiveAssignments: None # 不做表格式对齐：改一行牵动一片，diff 噪音大
 AlignConsecutiveDeclarations: None
-AlignConsecutiveMacros: Consecutive  # 例外：成组 #define 对齐，收益明显
-AlignEscapedNewlines: Left           # 多行宏的 \ 靠左对齐
+AlignConsecutiveMacros: Consecutive # 例外：成组 #define 对齐，收益明显
+AlignEscapedNewlines: Left # 多行宏的 \ 靠左对齐
 AlignOperands: Align
 AlignTrailingComments: true
 
 # ======== 空格 ========
 SpaceBeforeParens: ControlStatements # if (x) 有空格；foo(x) 无空格
-SpaceAfterCStyleCast: false          # (int)x 而非 (int) x
+SpaceAfterCStyleCast: false # (int)x 而非 (int) x
 SpaceBeforeAssignmentOperators: true
-SpacesBeforeTrailingComments: 2      # 行尾注释前留两个空格
+SpacesBeforeTrailingComments: 2 # 行尾注释前留两个空格
 
 # ======== 预处理 ========
-IndentPPDirectives: AfterHash        # 嵌套条件编译时 # 后缩进：#  ifdef，层级清晰
+IndentPPDirectives: AfterHash # 嵌套条件编译时 # 后缩进：#  ifdef，层级清晰
 
 # ======== include 排序 ========
 SortIncludes: CaseSensitive
-IncludeBlocks: Preserve              # 只在空行分隔的块内排序，不跨块重排。
+IncludeBlocks:
+  Preserve # 只在空行分隔的块内排序，不跨块重排。
   # C 头文件偶有顺序依赖（如 winsock2.h 必须
 # 先于 windows.h），用空行分块即可手动固定顺序
 
 # ======== C++ 专属（纯 C 文件不受影响）========
-AccessModifierOffset: -4             # public: 相对 class 缩回一级（即顶到 class 层）
-NamespaceIndentation: None           # namespace 内不额外缩进
-FixNamespaceComments: true           # 自动补 } // namespace foo
+AccessModifierOffset: -4 # public: 相对 class 缩回一级（即顶到 class 层）
+NamespaceIndentation: None # namespace 内不额外缩进
+FixNamespaceComments: true # 自动补 } // namespace foo
 Cpp11BracedListStyle: true
 SpaceBeforeCpp11BracedList: false
 EmptyLineBeforeAccessModifier: LogicalBlock
-PackConstructorInitializers: NextLine  # 构造函数初始化列表：一行放得下就放，否则整体换行
+PackConstructorInitializers: NextLine # 构造函数初始化列表：一行放得下就放，否则整体换行
 
 # ======== 注释 ========
-ReflowComments: IndentOnly                 # 超长注释自动按 ColumnLimit 重排
+ReflowComments: IndentOnly # 超长注释自动按 ColumnLimit 重排
+
 
 # ================================================================
 # 以下选项需要 clang-format 16+，用 clang-format --version 确认后再取消注释

@@ -1,4 +1,3 @@
-#include <asm-generic/errno-base.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -13,15 +12,14 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-struct parse_result {
-    const char *path;
-    int status;
-    const char *status_text;
-};
+#include "main.h"
 
+static enum read_header_status read_header(int fd, char *buf, size_t cap);
 static bool write_all(const int fd, const char *buf, size_t count);
 static struct parse_result parse_path(char *buffer);
-static void send_error(const int accept_fd, const int status_code, const char *status_text);
+static void send_error(const int accept_fd,
+                       const enum http_status status_code,
+                       const char *status_text);
 static void send_file(const int accept_fd, const char *path);
 static void handle_connection(const int accept_fd);
 static const char *get_content_type(const char *path);
@@ -31,16 +29,6 @@ static constexpr int PORT = 8080;
 static constexpr int BUFFER_SIZE = 1024;
 static constexpr int FILE_PATH_LEN = 256;
 static constexpr int HEADER_SIZE = 128;
-
-enum HTTP_STATUS {
-    OK = 200,
-    BAD_REQUEST = 400,
-    FORBIDDEN = 403,
-    NOT_FOUND = 404,
-    PATH_TOO_LONG = 414,
-    INTERNAL_SERVER_ERROR = 500,
-    NOT_IMPLEMENT = 501,
-};
 
 static volatile sig_atomic_t stop_requested = 0;
 
@@ -120,6 +108,33 @@ clean_sockfd:
     return is_successful ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+enum read_header_status read_header(int fd, char *buf, size_t cap) {
+    size_t total = 0;
+    while (total < cap - 1) {
+        const ssize_t read_header_result = read(fd, buf + total, cap - 1 - total);
+        if (read_header_result < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            perror("reading header");
+            return HEADER_ABORTED;
+        }
+
+        if (read_header_result == 0) {
+            return HEADER_ABORTED;
+        }
+
+        total += (size_t)read_header_result;
+        buf[total] = '\0';
+        if (strstr(buf, "\r\n\r\n")) {
+            return HEADER_OK;
+        }
+    }
+
+    return HEADER_READ_TOO_LONG;
+}
+
 // 循环写入，确保写完
 bool write_all(const int fd, const char *buf, size_t count) {
     while (count > 0) {
@@ -181,7 +196,7 @@ struct parse_result parse_path(char *buffer) {
     return result;
 }
 
-void send_error(const int accept_fd, const int status_code, const char *status_text) {
+void send_error(const int accept_fd, const enum http_status status_code, const char *status_text) {
     char header[HEADER_SIZE];
     const int header_len = snprintf(header,
                                     sizeof(header),
@@ -245,9 +260,19 @@ void send_file(const int accept_fd, const char *path) {
 
     char buffer[BUFFER_SIZE];
     ssize_t read_len;
-    while ((read_len = read(file_fd, buffer, sizeof(buffer))) > 0) {
-        if (errno == EINTR) {
-            continue;
+    while (true) {
+        read_len = read(file_fd, buffer, sizeof(buffer));
+        if (read_len < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            perror("read file");
+            break;
+        }
+
+        if (read_len == 0) {
+            break;
         }
 
         if (!write_all(accept_fd, buffer, (size_t)read_len)) {
@@ -256,29 +281,24 @@ void send_file(const int accept_fd, const char *path) {
         }
     }
 
-    if (read_len < 0) {
-        perror("read file");
-    }
-
     close(file_fd);
 }
 
 void handle_connection(const int accept_fd) {
     char buffer[BUFFER_SIZE];
-    // 从连接中读取数据
-    ssize_t read_result;
-    do {
-        read_result = read(accept_fd, buffer, sizeof(buffer) - 1);
-    } while (read_result < 0 && errno == EINTR);
 
-    // 从连接读取失败则关闭连接
-    if (read_result < 0) {
-        perror("read");
-        send_error(accept_fd, INTERNAL_SERVER_ERROR, "Internal server error");
+    // 从连接中读取请求头
+    const enum read_header_status read_header_result =
+        read_header(accept_fd, buffer, sizeof(buffer));
+    if (read_header_result == HEADER_ABORTED) {
         return;
     }
 
-    buffer[read_result] = '\0';
+    if (read_header_result == HEADER_READ_TOO_LONG) {
+        fprintf(stderr, "Header too long\n");
+        send_error(accept_fd, HEADER_TOO_LONG, "Header too long");
+        return;
+    }
 
     const struct parse_result parsed_path = parse_path(buffer);
     if (parsed_path.path == nullptr) {
@@ -291,7 +311,7 @@ void handle_connection(const int accept_fd) {
     const int path_len = snprintf(file_path, sizeof(file_path), "www%s", parsed_path.path);
     if (path_len < 0 || (size_t)path_len >= sizeof(file_path)) {
         fprintf(stderr, "Path too long!\n");
-        send_error(accept_fd, PATH_TOO_LONG, "Path too long");
+        send_error(accept_fd, URL_TOO_LONG, "Path too long");
         return;
     }
 

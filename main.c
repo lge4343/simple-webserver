@@ -1,3 +1,4 @@
+#include <asm-generic/errno-base.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -24,6 +25,7 @@ static void send_error(const int accept_fd, const int status_code, const char *s
 static void send_file(const int accept_fd, const char *path);
 static void handle_connection(const int accept_fd);
 static const char *get_content_type(const char *path);
+static void handle_sigint(int sig);
 
 static constexpr int PORT = 8080;
 static constexpr int BUFFER_SIZE = 1024;
@@ -40,8 +42,16 @@ enum HTTP_STATUS {
     NOT_IMPLEMENT = 501,
 };
 
+static volatile sig_atomic_t stop_requested = 0;
+
 int main() {
+    // 忽略 SIGPIPE 信号，write 失败返回 -1
     signal(SIGPIPE, SIG_IGN);
+
+    // 处理 SIGINT，当程序强停时优雅退出
+    struct sigaction sa = {0};
+    sa.sa_handler = handle_sigint;
+    sigaction(SIGINT, &sa, nullptr);
 
     bool is_successful = true;
 
@@ -83,10 +93,14 @@ int main() {
 
     printf("Start listening...\n");
 
-    while (true) {
+    while (!stop_requested) {
         // 创建新连接
         const int accept_fd = accept(sockfd, nullptr, nullptr);
         if (accept_fd < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+
             perror("accept");
             is_successful = false;
             goto clean_sockfd;
@@ -98,6 +112,7 @@ int main() {
 
 clean_sockfd:
     // 关闭套接字
+    printf("\nShutting down...\n");
     if (close(sockfd) < 0) {
         perror("close sockfd");
     }
@@ -110,6 +125,10 @@ bool write_all(const int fd, const char *buf, size_t count) {
     while (count > 0) {
         const ssize_t n = write(fd, buf, count);
         if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+
             perror("write");
             return false;
         }
@@ -227,6 +246,10 @@ void send_file(const int accept_fd, const char *path) {
     char buffer[BUFFER_SIZE];
     ssize_t read_len;
     while ((read_len = read(file_fd, buffer, sizeof(buffer))) > 0) {
+        if (errno == EINTR) {
+            continue;
+        }
+
         if (!write_all(accept_fd, buffer, (size_t)read_len)) {
             close(file_fd);
             return;
@@ -243,7 +266,10 @@ void send_file(const int accept_fd, const char *path) {
 void handle_connection(const int accept_fd) {
     char buffer[BUFFER_SIZE];
     // 从连接中读取数据
-    const ssize_t read_result = read(accept_fd, buffer, sizeof(buffer) - 1);
+    ssize_t read_result;
+    do {
+        read_result = read(accept_fd, buffer, sizeof(buffer) - 1);
+    } while (read_result < 0 && errno == EINTR);
 
     // 从连接读取失败则关闭连接
     if (read_result < 0) {
@@ -299,4 +325,9 @@ const char *get_content_type(const char *path) {
     }
 
     return "application/octet-stream";  // 不认识的一律按二进制
+}
+
+void handle_sigint(int sig) {
+    (void)sig;  // 参数用不上,显式丢弃压掉 -Wunused 警告
+    stop_requested = 1;
 }

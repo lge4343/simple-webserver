@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "main.h"
@@ -24,6 +25,7 @@ static void send_file(const int accept_fd, const char *path);
 static void handle_connection(const int accept_fd);
 static const char *get_content_type(const char *path);
 static void handle_sigint(int sig);
+static void handle_sigchld(int sig);
 
 static constexpr int PORT = 8080;
 static constexpr int BUFFER_SIZE = 1024;
@@ -40,6 +42,11 @@ int main() {
     struct sigaction sa = {0};
     sa.sa_handler = handle_sigint;
     sigaction(SIGINT, &sa, nullptr);
+
+    // 处理 SIGCHLD，非阻塞回收子进程
+    struct sigaction sa_chld = {0};
+    sa_chld.sa_handler = handle_sigchld;
+    sigaction(SIGCHLD, &sa_chld, nullptr);
 
     bool is_successful = true;
 
@@ -94,8 +101,23 @@ int main() {
             goto clean_sockfd;
         }
 
-        handle_connection(accept_fd);
-        close(accept_fd);
+        // 复制一个子进程，用于并发
+        pid_t pid = fork();
+        if (pid < 0) {
+            perror("fork");
+            close(accept_fd);
+            continue;
+        }
+
+        if (pid == 0) {
+            // 子进程完成连接后即刻退出
+            close(sockfd);
+            handle_connection(accept_fd);
+            close(accept_fd);
+            exit(EXIT_SUCCESS);
+        } else {
+            close(accept_fd);
+        }
     }
 
 clean_sockfd:
@@ -350,4 +372,11 @@ const char *get_content_type(const char *path) {
 void handle_sigint(int sig) {
     (void)sig;  // 参数用不上,显式丢弃压掉 -Wunused 警告
     stop_requested = 1;
+}
+
+void handle_sigchld(int sig) {
+    (void)sig;
+    const int saved_errno = errno;
+    while (waitpid(-1, nullptr, WNOHANG) > 0) {}
+    errno = saved_errno;
 }

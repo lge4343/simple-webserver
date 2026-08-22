@@ -1,6 +1,8 @@
+<a id="english"></a>
+
 # webserver
 
-**English** | [中文](#webserver-中文)
+**English** | [中文](#chinese)
 
 A small HTTP/1.1 static file server written in C23 for Linux, built from raw
 POSIX sockets with no external dependencies. One child process per connection
@@ -132,9 +134,11 @@ License: MIT
 
 ---
 
+<a id="chinese"></a>
+
 # webserver(中文)
 
-[English](#webserver) | **中文**
+[English](#english) | **中文**
 
 一个用 C23 编写、面向 Linux 的小型 HTTP/1.1 静态文件服务器,直接基于原生
 POSIX socket 实现,无任何外部依赖。并发模型为每连接一个子进程(`fork()`)。
